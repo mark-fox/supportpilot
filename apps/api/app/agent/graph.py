@@ -2,10 +2,12 @@ import uuid
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult, classify_ticket
 from app.agent.severity import assess_ticket_severity
 from app.models import Ticket
+from app.services.knowledge import search_knowledge_articles
 
 
 class SupportWorkflowState(TypedDict):
@@ -13,8 +15,10 @@ class SupportWorkflowState(TypedDict):
 
     agent_run_id: uuid.UUID
     ticket: Ticket
+    session: AsyncSession
     classification: dict | None
     severity: dict | None
+    knowledge_articles: list
     completed_nodes: list[str]
 
 
@@ -64,12 +68,18 @@ def run_severity_assessment(
     }
 
 
-def record_knowledge_search(
+async def run_knowledge_search(
     state: SupportWorkflowState,
-) -> dict[str, list[str]]:
-    """Temporarily record the knowledge-search node."""
+) -> dict[str, list]:
+    """Search approved support knowledge for the ticket."""
+
+    articles = await search_knowledge_articles(
+        session=state["session"],
+        query=state["ticket"].subject,
+    )
 
     return {
+        "knowledge_articles": articles,
         "completed_nodes": [
             *state["completed_nodes"],
             "knowledge_search",
@@ -139,7 +149,7 @@ def build_support_workflow():
         "severity_assessment",
         run_severity_assessment,
     )
-    builder.add_node("knowledge_search", record_knowledge_search)
+    builder.add_node("knowledge_search", run_knowledge_search)
     builder.add_node("order_lookup", record_order_lookup)
     builder.add_node(
         "evidence_assessment",

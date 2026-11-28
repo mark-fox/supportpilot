@@ -18,7 +18,6 @@ from app.models import (
     AgentStepStatus,
     AgentStepType,
 )
-from app.services.knowledge import search_knowledge_articles
 from app.services.orders import lookup_customer_orders
 
 
@@ -59,8 +58,10 @@ async def execute_agent_run(
         {
             "agent_run_id": agent_run.id,
             "ticket": agent_run.ticket,
+            "session": session,
             "classification": None,
             "severity": None,
+            "knowledge_articles": [],
             "completed_nodes": [],
         },
     )
@@ -116,11 +117,7 @@ async def execute_agent_run(
 
     knowledge_started_at = datetime.now(UTC)
     knowledge_query = agent_run.ticket.subject
-
-    knowledge_articles = await search_knowledge_articles(
-        session=session,
-        query=knowledge_query,
-    )
+    knowledge_articles = graph_result["knowledge_articles"]
 
     knowledge_evidence = [
         {

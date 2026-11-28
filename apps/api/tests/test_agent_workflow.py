@@ -81,7 +81,10 @@ def create_order(customer_id: uuid.UUID) -> Order:
     )
 
 
-def create_graph_result(agent_run: AgentRun) -> dict:
+def create_graph_result(
+    agent_run: AgentRun,
+    knowledge_articles: list[KnowledgeArticle],
+) -> dict:
     """Create the LangGraph output used by workflow service tests."""
 
     return {
@@ -97,6 +100,7 @@ def create_graph_result(agent_run: AgentRun) -> dict:
             "confidence": 0.9,
             "rationale": "The ticket is explicitly marked high priority.",
         },
+        "knowledge_articles": knowledge_articles,
         "completed_nodes": [
             "classification",
             "severity_assessment",
@@ -136,18 +140,13 @@ async def test_execute_agent_run_completes_seven_step_workflow(
     ]
 
     graph_mock = AsyncMock(
-        return_value=create_graph_result(agent_run),
+        return_value=create_graph_result(agent_run, [article]),
     )
-    knowledge_search_mock = AsyncMock(return_value=[article])
     order_lookup_mock = AsyncMock(return_value=[order])
 
     monkeypatch.setattr(
         "app.services.agent_workflow.support_workflow.ainvoke",
         graph_mock,
-    )
-    monkeypatch.setattr(
-        "app.services.agent_workflow.search_knowledge_articles",
-        knowledge_search_mock,
     )
     monkeypatch.setattr(
         "app.services.agent_workflow.lookup_customer_orders",
@@ -207,11 +206,9 @@ async def test_execute_agent_run_completes_seven_step_workflow(
             "classification": None,
             "severity": None,
             "completed_nodes": [],
+            "session": session,
+            "knowledge_articles": [],
         },
-    )
-    knowledge_search_mock.assert_awaited_once_with(
-        session=session,
-        query=agent_run.ticket.subject,
     )
     order_lookup_mock.assert_awaited_once_with(
         session=session,
@@ -246,18 +243,13 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
     ]
 
     graph_mock = AsyncMock(
-        return_value=create_graph_result(agent_run),
+        return_value=create_graph_result(agent_run, []),
     )
-    knowledge_search_mock = AsyncMock(return_value=[])
     order_lookup_mock = AsyncMock(return_value=[])
 
     monkeypatch.setattr(
         "app.services.agent_workflow.support_workflow.ainvoke",
         graph_mock,
-    )
-    monkeypatch.setattr(
-        "app.services.agent_workflow.search_knowledge_articles",
-        knowledge_search_mock,
     )
     monkeypatch.setattr(
         "app.services.agent_workflow.lookup_customer_orders",
@@ -296,11 +288,9 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             "classification": None,
             "severity": None,
             "completed_nodes": [],
+            "session": session,
+            "knowledge_articles": [],
         },
-    )
-    knowledge_search_mock.assert_awaited_once_with(
-        session=session,
-        query=agent_run.ticket.subject,
     )
     order_lookup_mock.assert_awaited_once_with(
         session=session,
