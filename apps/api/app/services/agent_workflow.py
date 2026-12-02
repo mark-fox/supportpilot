@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 from app.agent.classification import ClassificationResult
 from app.agent.drafting import draft_support_response
 from app.agent.escalation import decide_escalation
-from app.agent.evidence import assess_evidence
+from app.agent.evidence import EvidenceAssessmentResult
 from app.agent.graph import support_workflow
 from app.agent.severity import SeverityResult
 from app.models import (
@@ -62,6 +62,7 @@ async def execute_agent_run(
             "severity": None,
             "knowledge_articles": [],
             "customer_orders": [],
+            "evidence_assessment": None,
             "completed_nodes": [],
         },
     )
@@ -187,10 +188,15 @@ async def execute_agent_run(
 
     evidence_assessment_started_at = datetime.now(UTC)
 
-    evidence_assessment = assess_evidence(
-        issue_type=classification.issue_type,
-        knowledge_result_count=len(knowledge_articles),
-        order_result_count=len(customer_orders),
+    evidence_assessment_data = graph_result["evidence_assessment"]
+
+    if evidence_assessment_data is None:
+        raise RuntimeError(
+            "LangGraph did not produce an evidence assessment result.",
+        )
+
+    evidence_assessment = EvidenceAssessmentResult.model_validate(
+        evidence_assessment_data,
     )
 
     evidence_assessment_step = AgentStep(

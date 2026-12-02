@@ -5,6 +5,7 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult, classify_ticket
+from app.agent.evidence import assess_evidence
 from app.agent.severity import assess_ticket_severity
 from app.models import KnowledgeArticle, Order, Ticket
 from app.services.knowledge import search_knowledge_articles
@@ -21,6 +22,7 @@ class SupportWorkflowState(TypedDict):
     severity: dict | None
     knowledge_articles: list[KnowledgeArticle]
     customer_orders: list[Order]
+    evidence_assessment: dict | None
     completed_nodes: list[str]
 
 
@@ -108,12 +110,30 @@ async def run_order_lookup(
     }
 
 
-def record_evidence_assessment(
+def run_evidence_assessment(
     state: SupportWorkflowState,
-) -> dict[str, list[str]]:
-    """Temporarily record the evidence-assessment node."""
+) -> dict[str, dict | list[str]]:
+    """Determine whether collected evidence supports a grounded response."""
+
+    classification_data = state["classification"]
+
+    if classification_data is None:
+        raise ValueError(
+            "Classification must complete before evidence assessment.",
+        )
+
+    classification = ClassificationResult.model_validate(
+        classification_data,
+    )
+
+    evidence_assessment = assess_evidence(
+        issue_type=classification.issue_type,
+        knowledge_result_count=len(state["knowledge_articles"]),
+        order_result_count=len(state["customer_orders"]),
+    )
 
     return {
+        "evidence_assessment": evidence_assessment.model_dump(mode="json"),
         "completed_nodes": [
             *state["completed_nodes"],
             "evidence_assessment",
@@ -161,7 +181,7 @@ def build_support_workflow():
     builder.add_node("order_lookup", run_order_lookup)
     builder.add_node(
         "evidence_assessment",
-        record_evidence_assessment,
+        run_evidence_assessment,
     )
     builder.add_node("response_draft", record_response_draft)
     builder.add_node(

@@ -33,8 +33,10 @@ def create_ticket() -> Ticket:
 
 
 @pytest.mark.asyncio
-async def test_support_workflow_produces_classification_severity_and_evidence(
+@pytest.mark.parametrize("has_evidence", [True, False])
+async def test_support_workflow_assesses_evidence(
     monkeypatch: pytest.MonkeyPatch,
+    has_evidence: bool,
 ) -> None:
     agent_run_id = uuid.uuid4()
     ticket = create_ticket()
@@ -59,10 +61,13 @@ async def test_support_workflow_produces_classification_severity_and_evidence(
         created_at=datetime.now(UTC),
     )
 
+    articles = [article] if has_evidence else []
+    orders = [order] if has_evidence else []
+
     session = AsyncMock(spec=AsyncSession)
 
-    knowledge_search_mock = AsyncMock(return_value=[article])
-    order_lookup_mock = AsyncMock(return_value=[order])
+    knowledge_search_mock = AsyncMock(return_value=articles)
+    order_lookup_mock = AsyncMock(return_value=orders)
 
     monkeypatch.setattr(
         "app.agent.graph.search_knowledge_articles",
@@ -82,6 +87,7 @@ async def test_support_workflow_produces_classification_severity_and_evidence(
             "severity": None,
             "knowledge_articles": [],
             "customer_orders": [],
+            "evidence_assessment": None,
             "completed_nodes": [],
         },
     )
@@ -100,8 +106,22 @@ async def test_support_workflow_produces_classification_severity_and_evidence(
         "rationale": "The ticket is explicitly marked high priority.",
     }
 
-    assert result["knowledge_articles"] == [article]
-    assert result["customer_orders"] == [order]
+    assert result["knowledge_articles"] == articles
+    assert result["customer_orders"] == orders
+
+    assessment = result["evidence_assessment"]
+
+    assert assessment["is_sufficient"] is has_evidence
+
+    if has_evidence:
+        assert assessment["confidence"] == 0.95
+        assert assessment["missing_evidence"] == []
+    else:
+        assert assessment["confidence"] == 0.9
+        assert assessment["missing_evidence"] == [
+            "approved knowledge article",
+            "customer order context",
+        ]
 
     assert result["completed_nodes"] == [
         "classification",

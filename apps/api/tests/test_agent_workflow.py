@@ -85,6 +85,7 @@ def create_graph_result(
     agent_run: AgentRun,
     knowledge_articles: list[KnowledgeArticle],
     customer_orders: list[Order],
+    evidence_assessment: dict,
 ) -> dict:
     """Create the LangGraph output used by workflow service tests."""
 
@@ -103,6 +104,7 @@ def create_graph_result(
         },
         "knowledge_articles": knowledge_articles,
         "customer_orders": customer_orders,
+        "evidence_assessment": evidence_assessment,
         "completed_nodes": [
             "classification",
             "severity_assessment",
@@ -141,11 +143,22 @@ async def test_execute_agent_run_completes_seven_step_workflow(
         refreshed_result,
     ]
 
+    evidence_assessment = {
+        "is_sufficient": True,
+        "confidence": 0.95,
+        "missing_evidence": [],
+        "rationale": (
+            "The workflow found a supported classification, "
+            "approved policy, and customer-specific order context."
+        ),
+    }
+
     graph_mock = AsyncMock(
         return_value=create_graph_result(
             agent_run,
             [article],
             [order],
+            evidence_assessment,
         ),
     )
 
@@ -184,7 +197,8 @@ async def test_execute_agent_run_completes_seven_step_workflow(
     assert order_lookup_step.output_data["order_numbers"] == ["SP-10482"]
 
     assert evidence_assessment_step.step_type == AgentStepType.EVIDENCE_ASSESSMENT
-    assert evidence_assessment_step.output_data["is_sufficient"] is True
+    assert evidence_assessment_step.output_data == evidence_assessment
+    assert evidence_assessment_step.confidence == 0.95
 
     assert response_draft_step.step_type == AgentStepType.RESPONSE_DRAFT
     assert response_draft_step.output_data["was_drafted"] is True
@@ -210,6 +224,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
             "severity": None,
             "knowledge_articles": [],
             "customer_orders": [],
+            "evidence_assessment": None,
             "completed_nodes": [],
         },
     )
@@ -242,11 +257,25 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
         refreshed_result,
     ]
 
+    evidence_assessment = {
+        "is_sufficient": False,
+        "confidence": 0.9,
+        "missing_evidence": [
+            "approved knowledge article",
+            "customer order context",
+        ],
+        "rationale": (
+            "The workflow is missing required evidence: "
+            "approved knowledge article, customer order context."
+        ),
+    }
+
     graph_mock = AsyncMock(
         return_value=create_graph_result(
             agent_run,
             [],
             [],
+            evidence_assessment,
         ),
     )
 
@@ -270,7 +299,9 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
 
     assert order_lookup_step.output_data["result_count"] == 0
 
-    assert evidence_assessment_step.output_data["is_sufficient"] is False
+    assert evidence_assessment_step.output_data == evidence_assessment
+    assert evidence_assessment_step.confidence == 0.9
+
     assert response_draft_step.output_data["was_drafted"] is False
     assert response_draft_step.output_data["drafted_response"] is None
 
@@ -292,6 +323,7 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             "severity": None,
             "knowledge_articles": [],
             "customer_orders": [],
+            "evidence_assessment": None,
             "completed_nodes": [],
         },
     )
