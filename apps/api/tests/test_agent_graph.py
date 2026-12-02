@@ -6,7 +6,15 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import support_workflow
-from app.models import KnowledgeArticle, KnowledgeCategory, Ticket, TicketPriority, TicketStatus
+from app.models import (
+    KnowledgeArticle,
+    KnowledgeCategory,
+    Order,
+    OrderStatus,
+    Ticket,
+    TicketPriority,
+    TicketStatus,
+)
 
 
 def create_ticket() -> Ticket:
@@ -25,7 +33,7 @@ def create_ticket() -> Ticket:
 
 
 @pytest.mark.asyncio
-async def test_support_workflow_produces_classification_severity_and_knowledge(
+async def test_support_workflow_produces_classification_severity_and_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     agent_run_id = uuid.uuid4()
@@ -41,12 +49,28 @@ async def test_support_workflow_produces_classification_severity_and_knowledge(
         updated_at=datetime.now(UTC),
     )
 
+    order = Order(
+        id=uuid.uuid4(),
+        customer_id=ticket.customer_id,
+        order_number="SP-10482",
+        status=OrderStatus.PROCESSING,
+        total_cents=12999,
+        tracking_number=None,
+        created_at=datetime.now(UTC),
+    )
+
     session = AsyncMock(spec=AsyncSession)
+
     knowledge_search_mock = AsyncMock(return_value=[article])
+    order_lookup_mock = AsyncMock(return_value=[order])
 
     monkeypatch.setattr(
         "app.agent.graph.search_knowledge_articles",
         knowledge_search_mock,
+    )
+    monkeypatch.setattr(
+        "app.agent.graph.lookup_customer_orders",
+        order_lookup_mock,
     )
 
     result = await support_workflow.ainvoke(
@@ -57,6 +81,7 @@ async def test_support_workflow_produces_classification_severity_and_knowledge(
             "classification": None,
             "severity": None,
             "knowledge_articles": [],
+            "customer_orders": [],
             "completed_nodes": [],
         },
     )
@@ -76,6 +101,7 @@ async def test_support_workflow_produces_classification_severity_and_knowledge(
     }
 
     assert result["knowledge_articles"] == [article]
+    assert result["customer_orders"] == [order]
 
     assert result["completed_nodes"] == [
         "classification",
@@ -90,4 +116,9 @@ async def test_support_workflow_produces_classification_severity_and_knowledge(
     knowledge_search_mock.assert_awaited_once_with(
         session=session,
         query=ticket.subject,
+    )
+
+    order_lookup_mock.assert_awaited_once_with(
+        session=session,
+        customer_id=ticket.customer_id,
     )

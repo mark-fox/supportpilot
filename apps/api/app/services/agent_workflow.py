@@ -18,7 +18,6 @@ from app.models import (
     AgentStepStatus,
     AgentStepType,
 )
-from app.services.orders import lookup_customer_orders
 
 
 class AgentRunNotExecutableError(Exception):
@@ -62,6 +61,7 @@ async def execute_agent_run(
             "classification": None,
             "severity": None,
             "knowledge_articles": [],
+            "customer_orders": [],
             "completed_nodes": [],
         },
     )
@@ -151,10 +151,7 @@ async def execute_agent_run(
 
     order_lookup_started_at = datetime.now(UTC)
 
-    customer_orders = await lookup_customer_orders(
-        session=session,
-        customer_id=agent_run.ticket.customer_id,
-    )
+    customer_orders = graph_result["customer_orders"]
 
     order_evidence = [
         {

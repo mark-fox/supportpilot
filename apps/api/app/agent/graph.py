@@ -6,8 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult, classify_ticket
 from app.agent.severity import assess_ticket_severity
-from app.models import Ticket
+from app.models import KnowledgeArticle, Order, Ticket
 from app.services.knowledge import search_knowledge_articles
+from app.services.orders import lookup_customer_orders
 
 
 class SupportWorkflowState(TypedDict):
@@ -18,7 +19,8 @@ class SupportWorkflowState(TypedDict):
     session: AsyncSession
     classification: dict | None
     severity: dict | None
-    knowledge_articles: list
+    knowledge_articles: list[KnowledgeArticle]
+    customer_orders: list[Order]
     completed_nodes: list[str]
 
 
@@ -87,12 +89,18 @@ async def run_knowledge_search(
     }
 
 
-def record_order_lookup(
+async def run_order_lookup(
     state: SupportWorkflowState,
-) -> dict[str, list[str]]:
-    """Temporarily record the order-lookup node."""
+) -> dict[str, list[Order] | list[str]]:
+    """Retrieve orders belonging to the ticket's customer."""
+
+    customer_orders = await lookup_customer_orders(
+        session=state["session"],
+        customer_id=state["ticket"].customer_id,
+    )
 
     return {
+        "customer_orders": customer_orders,
         "completed_nodes": [
             *state["completed_nodes"],
             "order_lookup",
@@ -150,7 +158,7 @@ def build_support_workflow():
         run_severity_assessment,
     )
     builder.add_node("knowledge_search", run_knowledge_search)
-    builder.add_node("order_lookup", record_order_lookup)
+    builder.add_node("order_lookup", run_order_lookup)
     builder.add_node(
         "evidence_assessment",
         record_evidence_assessment,

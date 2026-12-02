@@ -84,6 +84,7 @@ def create_order(customer_id: uuid.UUID) -> Order:
 def create_graph_result(
     agent_run: AgentRun,
     knowledge_articles: list[KnowledgeArticle],
+    customer_orders: list[Order],
 ) -> dict:
     """Create the LangGraph output used by workflow service tests."""
 
@@ -101,6 +102,7 @@ def create_graph_result(
             "rationale": "The ticket is explicitly marked high priority.",
         },
         "knowledge_articles": knowledge_articles,
+        "customer_orders": customer_orders,
         "completed_nodes": [
             "classification",
             "severity_assessment",
@@ -140,17 +142,16 @@ async def test_execute_agent_run_completes_seven_step_workflow(
     ]
 
     graph_mock = AsyncMock(
-        return_value=create_graph_result(agent_run, [article]),
+        return_value=create_graph_result(
+            agent_run,
+            [article],
+            [order],
+        ),
     )
-    order_lookup_mock = AsyncMock(return_value=[order])
 
     monkeypatch.setattr(
         "app.services.agent_workflow.support_workflow.ainvoke",
         graph_mock,
-    )
-    monkeypatch.setattr(
-        "app.services.agent_workflow.lookup_customer_orders",
-        order_lookup_mock,
     )
 
     result = await execute_agent_run(
@@ -179,6 +180,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
     assert knowledge_step.output_data["result_count"] == 1
 
     assert order_lookup_step.step_type == AgentStepType.ORDER_LOOKUP
+    assert order_lookup_step.output_data["result_count"] == 1
     assert order_lookup_step.output_data["order_numbers"] == ["SP-10482"]
 
     assert evidence_assessment_step.step_type == AgentStepType.EVIDENCE_ASSESSMENT
@@ -203,17 +205,15 @@ async def test_execute_agent_run_completes_seven_step_workflow(
         {
             "agent_run_id": agent_run.id,
             "ticket": agent_run.ticket,
+            "session": session,
             "classification": None,
             "severity": None,
-            "completed_nodes": [],
-            "session": session,
             "knowledge_articles": [],
+            "customer_orders": [],
+            "completed_nodes": [],
         },
     )
-    order_lookup_mock.assert_awaited_once_with(
-        session=session,
-        customer_id=agent_run.ticket.customer_id,
-    )
+
     session.add_all.assert_called_once()
     session.commit.assert_awaited_once()
 
@@ -243,17 +243,16 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
     ]
 
     graph_mock = AsyncMock(
-        return_value=create_graph_result(agent_run, []),
+        return_value=create_graph_result(
+            agent_run,
+            [],
+            [],
+        ),
     )
-    order_lookup_mock = AsyncMock(return_value=[])
 
     monkeypatch.setattr(
         "app.services.agent_workflow.support_workflow.ainvoke",
         graph_mock,
-    )
-    monkeypatch.setattr(
-        "app.services.agent_workflow.lookup_customer_orders",
-        order_lookup_mock,
     )
 
     result = await execute_agent_run(
@@ -264,9 +263,12 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
     assert result is agent_run
     assert len(result.steps) == 7
 
+    order_lookup_step = result.steps[3]
     evidence_assessment_step = result.steps[4]
     response_draft_step = result.steps[5]
     escalation_step = result.steps[6]
+
+    assert order_lookup_step.output_data["result_count"] == 0
 
     assert evidence_assessment_step.output_data["is_sufficient"] is False
     assert response_draft_step.output_data["was_drafted"] is False
@@ -285,16 +287,13 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
         {
             "agent_run_id": agent_run.id,
             "ticket": agent_run.ticket,
+            "session": session,
             "classification": None,
             "severity": None,
-            "completed_nodes": [],
-            "session": session,
             "knowledge_articles": [],
+            "customer_orders": [],
+            "completed_nodes": [],
         },
-    )
-    order_lookup_mock.assert_awaited_once_with(
-        session=session,
-        customer_id=agent_run.ticket.customer_id,
     )
 
 
