@@ -66,8 +66,11 @@ async def execute_agent_run(
             "response_draft": None,
             "escalation_decision": None,
             "completed_nodes": [],
+            "node_timings": {},
         },
     )
+
+    node_timings = graph_result["node_timings"]
 
     classification_data = graph_result["classification"]
     severity_data = graph_result["severity"]
@@ -82,8 +85,6 @@ async def execute_agent_run(
     )
     severity = SeverityResult.model_validate(severity_data)
 
-    classification_started_at = datetime.now(UTC)
-
     classification_step = AgentStep(
         agent_run=agent_run,
         sequence_number=1,
@@ -96,11 +97,9 @@ async def execute_agent_run(
         output_data=classification.model_dump(mode="json"),
         evidence=[],
         confidence=classification.confidence,
-        started_at=classification_started_at,
-        completed_at=datetime.now(UTC),
+        started_at=node_timings["classification"]["started_at"],
+        completed_at=node_timings["classification"]["completed_at"],
     )
-
-    severity_started_at = datetime.now(UTC)
 
     severity_step = AgentStep(
         agent_run=agent_run,
@@ -114,11 +113,10 @@ async def execute_agent_run(
         output_data=severity.model_dump(mode="json"),
         evidence=[],
         confidence=severity.confidence,
-        started_at=severity_started_at,
-        completed_at=datetime.now(UTC),
+        started_at=node_timings["severity_assessment"]["started_at"],
+        completed_at=node_timings["severity_assessment"]["completed_at"],
     )
 
-    knowledge_started_at = datetime.now(UTC)
     knowledge_query = agent_run.ticket.subject
     knowledge_articles = graph_result["knowledge_articles"]
 
@@ -148,11 +146,9 @@ async def execute_agent_run(
         },
         evidence=knowledge_evidence,
         confidence=1.0 if knowledge_articles else 0.0,
-        started_at=knowledge_started_at,
-        completed_at=datetime.now(UTC),
+        started_at=node_timings["knowledge_search"]["started_at"],
+        completed_at=node_timings["knowledge_search"]["completed_at"],
     )
-
-    order_lookup_started_at = datetime.now(UTC)
 
     customer_orders = graph_result["customer_orders"]
 
@@ -184,11 +180,9 @@ async def execute_agent_run(
         },
         evidence=order_evidence,
         confidence=1.0 if customer_orders else 0.0,
-        started_at=order_lookup_started_at,
-        completed_at=datetime.now(UTC),
+        started_at=node_timings["order_lookup"]["started_at"],
+        completed_at=node_timings["order_lookup"]["completed_at"],
     )
-
-    evidence_assessment_started_at = datetime.now(UTC)
 
     evidence_assessment_data = graph_result["evidence_assessment"]
 
@@ -223,11 +217,9 @@ async def execute_agent_run(
             },
         ],
         confidence=evidence_assessment.confidence,
-        started_at=evidence_assessment_started_at,
-        completed_at=datetime.now(UTC),
+        started_at=node_timings["evidence_assessment"]["started_at"],
+        completed_at=node_timings["evidence_assessment"]["completed_at"],
     )
-
-    response_draft_started_at = datetime.now(UTC)
 
     response_draft_data = graph_result["response_draft"]
 
@@ -269,11 +261,9 @@ async def execute_agent_run(
             for order in customer_orders
         ],
         confidence=0.9 if response_draft.was_drafted else 0.0,
-        started_at=response_draft_started_at,
-        completed_at=datetime.now(UTC),
+        started_at=node_timings["response_draft"]["started_at"],
+        completed_at=node_timings["response_draft"]["completed_at"],
     )
-
-    escalation_started_at = datetime.now(UTC)
 
     escalation_decision_data = graph_result["escalation_decision"]
 
@@ -299,8 +289,8 @@ async def execute_agent_run(
         output_data=escalation_decision.model_dump(mode="json"),
         evidence=[],
         confidence=escalation_decision.confidence,
-        started_at=escalation_started_at,
-        completed_at=datetime.now(UTC),
+        started_at=node_timings["escalation_decision"]["started_at"],
+        completed_at=node_timings["escalation_decision"]["completed_at"],
     )
 
     agent_run.drafted_response = response_draft.drafted_response

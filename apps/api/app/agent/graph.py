@@ -9,6 +9,7 @@ from app.agent.drafting import DraftResponseResult, draft_support_response
 from app.agent.escalation import decide_escalation
 from app.agent.evidence import EvidenceAssessmentResult, assess_evidence
 from app.agent.severity import SeverityResult, assess_ticket_severity
+from app.agent.timing import NodeTiming, timed_node
 from app.models import KnowledgeArticle, Order, Ticket
 from app.services.knowledge import search_knowledge_articles
 from app.services.orders import lookup_customer_orders
@@ -28,6 +29,7 @@ class SupportWorkflowState(TypedDict):
     response_draft: dict | None
     escalation_decision: dict | None
     completed_nodes: list[str]
+    node_timings: dict[str, NodeTiming]
 
 
 def run_classification(
@@ -232,21 +234,33 @@ def build_support_workflow():
 
     builder = StateGraph(SupportWorkflowState)
 
-    builder.add_node("classification", run_classification)
+    builder.add_node(
+        "classification",
+        timed_node("classification", run_classification),
+    )
     builder.add_node(
         "severity_assessment",
-        run_severity_assessment,
+        timed_node("severity_assessment", run_severity_assessment),
     )
-    builder.add_node("knowledge_search", run_knowledge_search)
-    builder.add_node("order_lookup", run_order_lookup)
+    builder.add_node(
+        "knowledge_search",
+        timed_node("knowledge_search", run_knowledge_search),
+    )
+    builder.add_node(
+        "order_lookup",
+        timed_node("order_lookup", run_order_lookup),
+    )
     builder.add_node(
         "evidence_assessment",
-        run_evidence_assessment,
+        timed_node("evidence_assessment", run_evidence_assessment),
     )
-    builder.add_node("response_draft", run_response_draft)
+    builder.add_node(
+        "response_draft",
+        timed_node("response_draft", run_response_draft),
+    )
     builder.add_node(
         "escalation_decision",
-        run_escalation_decision,
+        timed_node("escalation_decision", run_escalation_decision),
     )
 
     builder.add_edge(START, "classification")

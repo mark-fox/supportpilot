@@ -92,6 +92,7 @@ async def test_support_workflow_produces_final_recommendation(
             "response_draft": None,
             "escalation_decision": None,
             "completed_nodes": [],
+            "node_timings": {},
         },
     )
 
@@ -139,7 +140,7 @@ async def test_support_workflow_produces_final_recommendation(
         assert response_draft["drafted_response"] is None
         assert escalation_decision["recommendation"] == "escalate"
 
-    assert result["completed_nodes"] == [
+    expected_nodes = [
         "classification",
         "severity_assessment",
         "knowledge_search",
@@ -148,6 +149,26 @@ async def test_support_workflow_produces_final_recommendation(
         "response_draft",
         "escalation_decision",
     ]
+
+    assert result["completed_nodes"] == expected_nodes
+
+    node_timings = result["node_timings"]
+
+    assert list(node_timings) == expected_nodes
+
+    previous_completed_at = None
+
+    for node_name in expected_nodes:
+        timing = node_timings[node_name]
+
+        assert timing["started_at"].tzinfo is not None
+        assert timing["completed_at"].tzinfo is not None
+        assert timing["started_at"] <= timing["completed_at"]
+
+        if previous_completed_at is not None:
+            assert previous_completed_at <= timing["started_at"]
+
+        previous_completed_at = timing["completed_at"]
 
     knowledge_search_mock.assert_awaited_once_with(
         session=session,

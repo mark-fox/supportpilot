@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -91,6 +91,26 @@ def create_graph_result(
 ) -> dict:
     """Create the LangGraph output used by workflow service tests."""
 
+    completed_nodes = [
+        "classification",
+        "severity_assessment",
+        "knowledge_search",
+        "order_lookup",
+        "evidence_assessment",
+        "response_draft",
+        "escalation_decision",
+    ]
+
+    base_time = datetime(2026, 1, 1, tzinfo=UTC)
+
+    node_timings = {
+        node_name: {
+            "started_at": base_time + timedelta(seconds=index * 2),
+            "completed_at": base_time + timedelta(seconds=index * 2 + 1),
+        }
+        for index, node_name in enumerate(completed_nodes)
+    }
+
     return {
         "agent_run_id": agent_run.id,
         "ticket": agent_run.ticket,
@@ -109,15 +129,8 @@ def create_graph_result(
         "evidence_assessment": evidence_assessment,
         "response_draft": response_draft,
         "escalation_decision": escalation_decision,
-        "completed_nodes": [
-            "classification",
-            "severity_assessment",
-            "knowledge_search",
-            "order_lookup",
-            "evidence_assessment",
-            "response_draft",
-            "escalation_decision",
-        ],
+        "completed_nodes": completed_nodes,
+        "node_timings": node_timings,
     }
 
 
@@ -197,6 +210,14 @@ async def test_execute_agent_run_completes_seven_step_workflow(
     assert result is agent_run
     assert len(agent_run.steps) == 7
 
+    expected_timings = graph_mock.return_value["node_timings"]
+
+    for step in agent_run.steps:
+        timing = expected_timings[step.step_type.value]
+
+        assert step.started_at == timing["started_at"]
+        assert step.completed_at == timing["completed_at"]
+
     classification_step = agent_run.steps[0]
     severity_step = agent_run.steps[1]
     knowledge_step = agent_run.steps[2]
@@ -250,6 +271,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
             "response_draft": None,
             "escalation_decision": None,
             "completed_nodes": [],
+            "node_timings": {},
         },
     )
 
@@ -367,6 +389,7 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             "response_draft": None,
             "escalation_decision": None,
             "completed_nodes": [],
+            "node_timings": {},
         },
     )
 
