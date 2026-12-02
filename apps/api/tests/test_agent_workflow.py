@@ -45,7 +45,6 @@ def create_agent_run() -> AgentRun:
         status=AgentRunStatus.PENDING,
         created_at=datetime.now(UTC),
     )
-
     agent_run.steps = []
 
     return agent_run
@@ -88,6 +87,7 @@ def create_graph_result(
     customer_orders: list[Order],
     evidence_assessment: dict,
     response_draft: dict,
+    escalation_decision: dict,
 ) -> dict:
     """Create the LangGraph output used by workflow service tests."""
 
@@ -108,6 +108,7 @@ def create_graph_result(
         "customer_orders": customer_orders,
         "evidence_assessment": evidence_assessment,
         "response_draft": response_draft,
+        "escalation_decision": escalation_decision,
         "completed_nodes": [
             "classification",
             "severity_assessment",
@@ -166,6 +167,12 @@ async def test_execute_agent_run_completes_seven_step_workflow(
         ),
     }
 
+    escalation_decision = {
+        "recommendation": "human_review",
+        "confidence": 0.95,
+        "rationale": ("Sufficient evidence and a grounded draft support human review."),
+    }
+
     graph_mock = AsyncMock(
         return_value=create_graph_result(
             agent_run,
@@ -173,6 +180,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
             [order],
             evidence_assessment,
             response_draft,
+            escalation_decision,
         ),
     )
 
@@ -220,7 +228,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
 
     assert escalation_step.sequence_number == 7
     assert escalation_step.step_type == AgentStepType.ESCALATION_DECISION
-    assert escalation_step.output_data["recommendation"] == "human_review"
+    assert escalation_step.output_data == escalation_decision
     assert escalation_step.confidence == 0.95
 
     assert agent_run.status == AgentRunStatus.COMPLETED
@@ -240,6 +248,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
             "customer_orders": [],
             "evidence_assessment": None,
             "response_draft": None,
+            "escalation_decision": None,
             "completed_nodes": [],
         },
     )
@@ -293,6 +302,12 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
         ),
     }
 
+    escalation_decision = {
+        "recommendation": "escalate",
+        "confidence": 0.95,
+        "rationale": ("Insufficient grounded evidence requires escalation."),
+    }
+
     graph_mock = AsyncMock(
         return_value=create_graph_result(
             agent_run,
@@ -300,6 +315,7 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             [],
             evidence_assessment,
             response_draft,
+            escalation_decision,
         ),
     )
 
@@ -329,7 +345,7 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
     assert response_draft_step.output_data == response_draft
     assert response_draft_step.confidence == 0.0
 
-    assert escalation_step.output_data["recommendation"] == "escalate"
+    assert escalation_step.output_data == escalation_decision
     assert escalation_step.confidence == 0.95
 
     assert result.status == AgentRunStatus.COMPLETED
@@ -349,6 +365,7 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             "customer_orders": [],
             "evidence_assessment": None,
             "response_draft": None,
+            "escalation_decision": None,
             "completed_nodes": [],
         },
     )

@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.agent.classification import ClassificationResult
 from app.agent.drafting import DraftResponseResult
-from app.agent.escalation import decide_escalation
+from app.agent.escalation import EscalationDecisionResult
 from app.agent.evidence import EvidenceAssessmentResult
 from app.agent.graph import support_workflow
 from app.agent.severity import SeverityResult
@@ -64,6 +64,7 @@ async def execute_agent_run(
             "customer_orders": [],
             "evidence_assessment": None,
             "response_draft": None,
+            "escalation_decision": None,
             "completed_nodes": [],
         },
     )
@@ -274,10 +275,15 @@ async def execute_agent_run(
 
     escalation_started_at = datetime.now(UTC)
 
-    escalation_decision = decide_escalation(
-        severity=severity.severity,
-        evidence_is_sufficient=evidence_assessment.is_sufficient,
-        response_was_drafted=response_draft.was_drafted,
+    escalation_decision_data = graph_result["escalation_decision"]
+
+    if escalation_decision_data is None:
+        raise RuntimeError(
+            "LangGraph did not produce an escalation decision.",
+        )
+
+    escalation_decision = EscalationDecisionResult.model_validate(
+        escalation_decision_data,
     )
 
     escalation_step = AgentStep(

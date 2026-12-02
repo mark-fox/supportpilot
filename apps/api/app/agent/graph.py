@@ -5,9 +5,10 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult, classify_ticket
-from app.agent.drafting import draft_support_response
+from app.agent.drafting import DraftResponseResult, draft_support_response
+from app.agent.escalation import decide_escalation
 from app.agent.evidence import EvidenceAssessmentResult, assess_evidence
-from app.agent.severity import assess_ticket_severity
+from app.agent.severity import SeverityResult, assess_ticket_severity
 from app.models import KnowledgeArticle, Order, Ticket
 from app.services.knowledge import search_knowledge_articles
 from app.services.orders import lookup_customer_orders
@@ -25,6 +26,7 @@ class SupportWorkflowState(TypedDict):
     customer_orders: list[Order]
     evidence_assessment: dict | None
     response_draft: dict | None
+    escalation_decision: dict | None
     completed_nodes: list[str]
 
 
@@ -185,12 +187,39 @@ def run_response_draft(
     }
 
 
-def record_escalation_decision(
+def run_escalation_decision(
     state: SupportWorkflowState,
-) -> dict[str, list[str]]:
-    """Temporarily record the escalation-decision node."""
+) -> dict[str, dict | list[str]]:
+    """Determine the final recommendation for the support ticket."""
+
+    severity_data = state["severity"]
+    evidence_assessment_data = state["evidence_assessment"]
+    response_draft_data = state["response_draft"]
+
+    if severity_data is None or evidence_assessment_data is None or response_draft_data is None:
+        raise ValueError(
+            "Severity, evidence assessment, and response drafting "
+            "must complete before escalation decisions.",
+        )
+
+    severity = SeverityResult.model_validate(severity_data)
+
+    evidence_assessment = EvidenceAssessmentResult.model_validate(
+        evidence_assessment_data,
+    )
+
+    response_draft = DraftResponseResult.model_validate(
+        response_draft_data,
+    )
+
+    escalation_decision = decide_escalation(
+        severity=severity.severity,
+        evidence_is_sufficient=evidence_assessment.is_sufficient,
+        response_was_drafted=response_draft.was_drafted,
+    )
 
     return {
+        "escalation_decision": escalation_decision.model_dump(mode="json"),
         "completed_nodes": [
             *state["completed_nodes"],
             "escalation_decision",
@@ -217,7 +246,7 @@ def build_support_workflow():
     builder.add_node("response_draft", run_response_draft)
     builder.add_node(
         "escalation_decision",
-        record_escalation_decision,
+        run_escalation_decision,
     )
 
     builder.add_edge(START, "classification")
