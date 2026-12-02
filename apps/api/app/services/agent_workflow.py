@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.agent.classification import ClassificationResult
-from app.agent.drafting import draft_support_response
+from app.agent.drafting import DraftResponseResult
 from app.agent.escalation import decide_escalation
 from app.agent.evidence import EvidenceAssessmentResult
 from app.agent.graph import support_workflow
@@ -63,6 +63,7 @@ async def execute_agent_run(
             "knowledge_articles": [],
             "customer_orders": [],
             "evidence_assessment": None,
+            "response_draft": None,
             "completed_nodes": [],
         },
     )
@@ -227,12 +228,15 @@ async def execute_agent_run(
 
     response_draft_started_at = datetime.now(UTC)
 
-    response_draft = draft_support_response(
-        ticket=agent_run.ticket,
-        issue_type=classification.issue_type,
-        knowledge_articles=knowledge_articles,
-        customer_orders=customer_orders,
-        evidence_is_sufficient=evidence_assessment.is_sufficient,
+    response_draft_data = graph_result["response_draft"]
+
+    if response_draft_data is None:
+        raise RuntimeError(
+            "LangGraph did not produce a response drafting result.",
+        )
+
+    response_draft = DraftResponseResult.model_validate(
+        response_draft_data,
     )
 
     response_draft_step = AgentStep(

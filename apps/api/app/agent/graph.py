@@ -5,7 +5,8 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult, classify_ticket
-from app.agent.evidence import assess_evidence
+from app.agent.drafting import draft_support_response
+from app.agent.evidence import EvidenceAssessmentResult, assess_evidence
 from app.agent.severity import assess_ticket_severity
 from app.models import KnowledgeArticle, Order, Ticket
 from app.services.knowledge import search_knowledge_articles
@@ -23,6 +24,7 @@ class SupportWorkflowState(TypedDict):
     knowledge_articles: list[KnowledgeArticle]
     customer_orders: list[Order]
     evidence_assessment: dict | None
+    response_draft: dict | None
     completed_nodes: list[str]
 
 
@@ -141,12 +143,41 @@ def run_evidence_assessment(
     }
 
 
-def record_response_draft(
+def run_response_draft(
     state: SupportWorkflowState,
-) -> dict[str, list[str]]:
-    """Temporarily record the response-draft node."""
+) -> dict[str, dict | list[str]]:
+    """Draft a support response grounded in collected evidence."""
+
+    classification_data = state["classification"]
+    evidence_assessment_data = state["evidence_assessment"]
+
+    if classification_data is None:
+        raise ValueError(
+            "Classification must complete before response drafting.",
+        )
+
+    if evidence_assessment_data is None:
+        raise ValueError(
+            "Evidence assessment must complete before response drafting.",
+        )
+
+    classification = ClassificationResult.model_validate(
+        classification_data,
+    )
+    evidence_assessment = EvidenceAssessmentResult.model_validate(
+        evidence_assessment_data,
+    )
+
+    response_draft = draft_support_response(
+        ticket=state["ticket"],
+        issue_type=classification.issue_type,
+        knowledge_articles=state["knowledge_articles"],
+        customer_orders=state["customer_orders"],
+        evidence_is_sufficient=evidence_assessment.is_sufficient,
+    )
 
     return {
+        "response_draft": response_draft.model_dump(mode="json"),
         "completed_nodes": [
             *state["completed_nodes"],
             "response_draft",
@@ -183,7 +214,7 @@ def build_support_workflow():
         "evidence_assessment",
         run_evidence_assessment,
     )
-    builder.add_node("response_draft", record_response_draft)
+    builder.add_node("response_draft", run_response_draft)
     builder.add_node(
         "escalation_decision",
         record_escalation_decision,

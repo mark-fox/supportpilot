@@ -34,7 +34,7 @@ def create_ticket() -> Ticket:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("has_evidence", [True, False])
-async def test_support_workflow_assesses_evidence(
+async def test_support_workflow_drafts_grounded_response(
     monkeypatch: pytest.MonkeyPatch,
     has_evidence: bool,
 ) -> None:
@@ -73,6 +73,7 @@ async def test_support_workflow_assesses_evidence(
         "app.agent.graph.search_knowledge_articles",
         knowledge_search_mock,
     )
+
     monkeypatch.setattr(
         "app.agent.graph.lookup_customer_orders",
         order_lookup_mock,
@@ -88,6 +89,7 @@ async def test_support_workflow_assesses_evidence(
             "knowledge_articles": [],
             "customer_orders": [],
             "evidence_assessment": None,
+            "response_draft": None,
             "completed_nodes": [],
         },
     )
@@ -110,18 +112,26 @@ async def test_support_workflow_assesses_evidence(
     assert result["customer_orders"] == orders
 
     assessment = result["evidence_assessment"]
+    response_draft = result["response_draft"]
 
     assert assessment["is_sufficient"] is has_evidence
+    assert response_draft["was_drafted"] is has_evidence
 
     if has_evidence:
         assert assessment["confidence"] == 0.95
         assert assessment["missing_evidence"] == []
+
+        assert response_draft["drafted_response"] is not None
+        assert order.order_number in response_draft["drafted_response"]
+        assert article.content in response_draft["drafted_response"]
     else:
         assert assessment["confidence"] == 0.9
         assert assessment["missing_evidence"] == [
             "approved knowledge article",
             "customer order context",
         ]
+
+        assert response_draft["drafted_response"] is None
 
     assert result["completed_nodes"] == [
         "classification",

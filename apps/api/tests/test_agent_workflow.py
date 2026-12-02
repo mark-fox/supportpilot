@@ -45,6 +45,7 @@ def create_agent_run() -> AgentRun:
         status=AgentRunStatus.PENDING,
         created_at=datetime.now(UTC),
     )
+
     agent_run.steps = []
 
     return agent_run
@@ -86,6 +87,7 @@ def create_graph_result(
     knowledge_articles: list[KnowledgeArticle],
     customer_orders: list[Order],
     evidence_assessment: dict,
+    response_draft: dict,
 ) -> dict:
     """Create the LangGraph output used by workflow service tests."""
 
@@ -105,6 +107,7 @@ def create_graph_result(
         "knowledge_articles": knowledge_articles,
         "customer_orders": customer_orders,
         "evidence_assessment": evidence_assessment,
+        "response_draft": response_draft,
         "completed_nodes": [
             "classification",
             "severity_assessment",
@@ -153,12 +156,23 @@ async def test_execute_agent_run_completes_seven_step_workflow(
         ),
     }
 
+    response_draft = {
+        "drafted_response": (
+            f"Thank you for contacting us about order {order.order_number}. {article.content}"
+        ),
+        "was_drafted": True,
+        "rationale": (
+            "The response was drafted using approved knowledge and customer-specific order context."
+        ),
+    }
+
     graph_mock = AsyncMock(
         return_value=create_graph_result(
             agent_run,
             [article],
             [order],
             evidence_assessment,
+            response_draft,
         ),
     )
 
@@ -201,8 +215,8 @@ async def test_execute_agent_run_completes_seven_step_workflow(
     assert evidence_assessment_step.confidence == 0.95
 
     assert response_draft_step.step_type == AgentStepType.RESPONSE_DRAFT
-    assert response_draft_step.output_data["was_drafted"] is True
-    assert "SP-10482" in response_draft_step.output_data["drafted_response"]
+    assert response_draft_step.output_data == response_draft
+    assert response_draft_step.confidence == 0.9
 
     assert escalation_step.sequence_number == 7
     assert escalation_step.step_type == AgentStepType.ESCALATION_DECISION
@@ -213,7 +227,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
     assert agent_run.completed_at is not None
     assert agent_run.recommendation == AgentRecommendation.HUMAN_REVIEW
     assert agent_run.confidence == 0.95
-    assert agent_run.drafted_response is not None
+    assert agent_run.drafted_response == response_draft["drafted_response"]
 
     graph_mock.assert_awaited_once_with(
         {
@@ -225,6 +239,7 @@ async def test_execute_agent_run_completes_seven_step_workflow(
             "knowledge_articles": [],
             "customer_orders": [],
             "evidence_assessment": None,
+            "response_draft": None,
             "completed_nodes": [],
         },
     )
@@ -270,12 +285,21 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
         ),
     }
 
+    response_draft = {
+        "drafted_response": None,
+        "was_drafted": False,
+        "rationale": (
+            "A response was not drafted because the workflow lacks sufficient grounded evidence."
+        ),
+    }
+
     graph_mock = AsyncMock(
         return_value=create_graph_result(
             agent_run,
             [],
             [],
             evidence_assessment,
+            response_draft,
         ),
     )
 
@@ -302,8 +326,8 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
     assert evidence_assessment_step.output_data == evidence_assessment
     assert evidence_assessment_step.confidence == 0.9
 
-    assert response_draft_step.output_data["was_drafted"] is False
-    assert response_draft_step.output_data["drafted_response"] is None
+    assert response_draft_step.output_data == response_draft
+    assert response_draft_step.confidence == 0.0
 
     assert escalation_step.output_data["recommendation"] == "escalate"
     assert escalation_step.confidence == 0.95
@@ -324,6 +348,7 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             "knowledge_articles": [],
             "customer_orders": [],
             "evidence_assessment": None,
+            "response_draft": None,
             "completed_nodes": [],
         },
     )
