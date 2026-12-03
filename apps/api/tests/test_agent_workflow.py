@@ -5,10 +5,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.timing import NodeExecutionError
 from app.models import (
     AgentRecommendation,
     AgentRun,
     AgentRunStatus,
+    AgentStepStatus,
     AgentStepType,
     KnowledgeArticle,
     KnowledgeCategory,
@@ -429,3 +431,102 @@ async def test_execute_agent_run_returns_none_when_missing() -> None:
 
     assert agent_run is None
     session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_execute_agent_run_persists_failed_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent_run = create_agent_run()
+    agent_run.reviews = []
+
+    base_time = datetime.now(UTC)
+
+    classification_timing = {
+        "started_at": base_time,
+        "completed_at": base_time + timedelta(seconds=1),
+    }
+
+    severity_timing = {
+        "started_at": base_time + timedelta(seconds=2),
+        "completed_at": base_time + timedelta(seconds=3),
+    }
+
+    error = NodeExecutionError(
+        node_name="knowledge_search",
+        started_at=base_time + timedelta(seconds=4),
+        completed_at=base_time + timedelta(seconds=5),
+        completed_timings={
+            "classification": classification_timing,
+            "severity_assessment": severity_timing,
+        },
+    )
+
+    initial_result = MagicMock()
+    initial_result.scalar_one_or_none.return_value = agent_run
+
+    failure_result = MagicMock()
+    failure_result.scalar_one.return_value = agent_run
+
+    session = AsyncMock(spec=AsyncSession)
+    refreshed_result = MagicMock()
+
+    def return_refreshed_run() -> AgentRun:
+        added_steps = session.add_all.call_args.args[0]
+        agent_run.steps = list(added_steps)
+        return agent_run
+
+    refreshed_result.scalar_one.side_effect = return_refreshed_run
+
+    session.execute.side_effect = [
+        initial_result,
+        failure_result,
+        refreshed_result,
+    ]
+
+    graph_mock = AsyncMock(side_effect=error)
+
+    monkeypatch.setattr(
+        "app.services.agent_workflow.support_workflow.ainvoke",
+        graph_mock,
+    )
+
+    result = await execute_agent_run(
+        session=session,
+        agent_run_id=agent_run.id,
+    )
+
+    assert result is agent_run
+    assert result.status == AgentRunStatus.FAILED
+    assert result.started_at is not None
+    assert result.completed_at == error.completed_at
+    assert result.error_message == str(error)
+
+    assert result.recommendation is None
+    assert result.drafted_response is None
+
+    assert len(result.steps) == 3
+
+    classification_step = result.steps[0]
+    severity_step = result.steps[1]
+    failed_step = result.steps[2]
+
+    assert classification_step.step_type == AgentStepType.CLASSIFICATION
+    assert classification_step.status == AgentStepStatus.COMPLETED
+    assert classification_step.started_at == classification_timing["started_at"]
+    assert classification_step.completed_at == classification_timing["completed_at"]
+
+    assert severity_step.step_type == AgentStepType.SEVERITY_ASSESSMENT
+    assert severity_step.status == AgentStepStatus.COMPLETED
+
+    assert failed_step.sequence_number == 3
+    assert failed_step.step_type == AgentStepType.KNOWLEDGE_SEARCH
+    assert failed_step.status == AgentStepStatus.FAILED
+    assert failed_step.error_message == str(error)
+    assert failed_step.started_at == error.started_at
+    assert failed_step.completed_at == error.completed_at
+
+    graph_mock.assert_awaited_once()
+    session.rollback.assert_awaited_once()
+    session.add_all.assert_called_once()
+    session.commit.assert_awaited_once()

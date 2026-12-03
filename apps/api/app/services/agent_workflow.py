@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime
 
@@ -11,6 +12,7 @@ from app.agent.escalation import EscalationDecisionResult
 from app.agent.evidence import EvidenceAssessmentResult
 from app.agent.graph import support_workflow
 from app.agent.severity import SeverityResult
+from app.agent.timing import NodeExecutionError
 from app.models import (
     AgentRun,
     AgentRunStatus,
@@ -19,9 +21,75 @@ from app.models import (
     AgentStepType,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class AgentRunNotExecutableError(Exception):
     """Raised when an agent run cannot be executed."""
+
+
+async def persist_failed_run(
+    session: AsyncSession,
+    agent_run_id: uuid.UUID,
+    run_started_at: datetime,
+    error: NodeExecutionError,
+) -> AgentRun:
+    """Persist a failed run and its available execution trace."""
+
+    await session.rollback()
+
+    statement = (
+        select(AgentRun)
+        .options(
+            selectinload(AgentRun.steps),
+            selectinload(AgentRun.reviews),
+        )
+        .where(AgentRun.id == agent_run_id)
+    )
+
+    result = await session.execute(statement)
+    agent_run = result.scalar_one()
+
+    failed_steps = []
+
+    for sequence_number, (node_name, timing) in enumerate(
+        error.completed_timings.items(),
+        start=1,
+    ):
+        failed_steps.append(
+            AgentStep(
+                agent_run=agent_run,
+                sequence_number=sequence_number,
+                step_type=AgentStepType(node_name),
+                status=AgentStepStatus.COMPLETED,
+                started_at=timing["started_at"],
+                completed_at=timing["completed_at"],
+            ),
+        )
+
+    failed_steps.append(
+        AgentStep(
+            agent_run=agent_run,
+            sequence_number=len(failed_steps) + 1,
+            step_type=AgentStepType(error.node_name),
+            status=AgentStepStatus.FAILED,
+            error_message=str(error),
+            started_at=error.started_at,
+            completed_at=error.completed_at,
+        ),
+    )
+
+    agent_run.status = AgentRunStatus.FAILED
+    agent_run.started_at = run_started_at
+    agent_run.completed_at = error.completed_at
+    agent_run.error_message = str(error)
+
+    session.add_all(failed_steps)
+    await session.commit()
+
+    refreshed_result = await session.execute(statement)
+
+    return refreshed_result.scalar_one()
 
 
 async def execute_agent_run(
@@ -50,25 +118,42 @@ async def execute_agent_run(
             f"Agent run with status '{agent_run.status}' cannot be executed.",
         )
 
-    agent_run.status = AgentRunStatus.RUNNING
-    agent_run.started_at = datetime.now(UTC)
+    run_started_at = datetime.now(UTC)
 
-    graph_result = await support_workflow.ainvoke(
-        {
-            "agent_run_id": agent_run.id,
-            "ticket": agent_run.ticket,
-            "session": session,
-            "classification": None,
-            "severity": None,
-            "knowledge_articles": [],
-            "customer_orders": [],
-            "evidence_assessment": None,
-            "response_draft": None,
-            "escalation_decision": None,
-            "completed_nodes": [],
-            "node_timings": {},
-        },
-    )
+    agent_run.status = AgentRunStatus.RUNNING
+    agent_run.started_at = run_started_at
+
+    try:
+        graph_result = await support_workflow.ainvoke(
+            {
+                "agent_run_id": agent_run.id,
+                "ticket": agent_run.ticket,
+                "session": session,
+                "classification": None,
+                "severity": None,
+                "knowledge_articles": [],
+                "customer_orders": [],
+                "evidence_assessment": None,
+                "response_draft": None,
+                "escalation_decision": None,
+                "completed_nodes": [],
+                "node_timings": {},
+            },
+        )
+
+    except NodeExecutionError as exc:
+        logger.exception(
+            "Agent run %s failed at node %s",
+            agent_run_id,
+            exc.node_name,
+        )
+
+        return await persist_failed_run(
+            session=session,
+            agent_run_id=agent_run_id,
+            run_started_at=run_started_at,
+            error=exc,
+        )
 
     node_timings = graph_result["node_timings"]
 
@@ -313,7 +398,12 @@ async def execute_agent_run(
     await session.commit()
 
     refreshed_statement = (
-        select(AgentRun).options(selectinload(AgentRun.steps)).where(AgentRun.id == agent_run_id)
+        select(AgentRun)
+        .options(
+            selectinload(AgentRun.steps),
+            selectinload(AgentRun.reviews),
+        )
+        .where(AgentRun.id == agent_run_id)
     )
 
     refreshed_result = await session.execute(refreshed_statement)
