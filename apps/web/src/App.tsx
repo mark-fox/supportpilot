@@ -48,6 +48,22 @@ function formatConfidence(confidence: number | null): string {
 }
 
 function getStepSummary(step: AgentStepSummary): string {
+  if (step.status === 'failed') {
+    return step.error_message ?? 'Step execution failed.'
+  }
+
+  if (step.status === 'pending') {
+    return 'Waiting to execute.'
+  }
+
+  if (step.status === 'running') {
+    return 'Execution in progress.'
+  }
+
+  if (!step.output_data) {
+    return 'Step completed. Detailed output unavailable.'
+  }
+
   switch (step.step_type) {
     case 'classification':
       return String(step.output_data?.issue_type ?? 'Classification complete')
@@ -216,7 +232,18 @@ function App() {
   }
 
   async function handleReviewAction(action: HumanReviewAction) {
-    if (!agentRun || !selectedTicket || humanReview) {
+    if (
+      !agentRun ||
+      agentRun.status !== 'completed' ||
+      !selectedTicket ||
+      humanReview ||
+      isReviewSubmitting
+    ) {
+      return
+    }
+
+    if (action === 'approve' && !agentRun.drafted_response?.trim()) {
+      setReviewError('There is no drafted response to approve.')
       return
     }
 
@@ -298,6 +325,12 @@ function App() {
                   : ''
                   }`}
                 key={ticket.id}
+                disabled={
+                  isQueueLoading ||
+                  isTicketLoading ||
+                  isAgentRunning ||
+                  isReviewSubmitting
+                }
                 onClick={() => void handleTicketSelect(ticket.id)}
                 type="button"
               >
@@ -354,7 +387,11 @@ function App() {
                     onClick={() => void handleRunAgent()}
                     type="button"
                   >
-                    {isAgentRunning ? 'Running agent…' : 'Run agent'}
+                    {isAgentRunning
+                      ? 'Running agent…'
+                      : agentRun?.status === 'failed'
+                        ? 'Retry agent'
+                        : 'Run agent'}
                   </button>
                 </div>
               </header>
@@ -414,26 +451,27 @@ function App() {
                   </p>
                 </section>
 
-                {agentRun?.drafted_response && (
-                  <section className="draft-section">
-                    <div className="section-heading">
-                      <div>
-                        <p className="eyebrow">Agent artifact</p>
-                        <h3>Drafted response</h3>
+                {agentRun?.status === 'completed' &&
+                  agentRun.drafted_response && (
+                    <section className="draft-section">
+                      <div className="section-heading">
+                        <div>
+                          <p className="eyebrow">Agent artifact</p>
+                          <h3>Drafted response</h3>
+                        </div>
+
+                        <span className="status-badge">
+                          Human approval required
+                        </span>
                       </div>
 
-                      <span className="status-badge">
-                        Human approval required
-                      </span>
-                    </div>
+                      <pre className="drafted-response">
+                        {agentRun.drafted_response}
+                      </pre>
+                    </section>
+                  )}
 
-                    <pre className="drafted-response">
-                      {agentRun.drafted_response}
-                    </pre>
-                  </section>
-                )}
-
-                {agentRun && (
+                {agentRun?.status === 'completed' && (
                   <section className="review-section">
                     <div className="section-heading">
                       <div>
@@ -484,7 +522,10 @@ function App() {
                         <div className="review-actions">
                           <button
                             className="review-button approve-button"
-                            disabled={isReviewSubmitting}
+                            disabled={
+                              isReviewSubmitting ||
+                              !agentRun.drafted_response?.trim()
+                            }
                             onClick={() =>
                               void handleReviewAction('approve')
                             }
@@ -595,7 +636,9 @@ function App() {
               <section className="run-summary">
                 <div>
                   <span>Status</span>
-                  <strong>{formatLabel(agentRun.status)}</strong>
+                  <strong className={`run-status-${agentRun.status}`}>
+                    {formatLabel(agentRun.status)}
+                  </strong>
                 </div>
 
                 <div>
@@ -613,9 +656,26 @@ function App() {
                 </div>
               </section>
 
+              {agentRun.status === 'failed' && (
+                <section className="run-failure" role="alert">
+                  <h3>Agent execution failed</h3>
+                  <p>
+                    {agentRun.error_message ??
+                      'The workflow encountered an unexpected error.'}
+                  </p>
+                  <p>
+                    Review the partial trace below. You can run the agent
+                    again to create a new execution.
+                  </p>
+                </section>
+              )}
+
               <div className="trace-list">
                 {agentRun.steps.map((step) => (
-                  <article className="trace-step" key={step.id}>
+                  <article
+                    className={`trace-step trace-step-${step.status}`}
+                    key={step.id}
+                  >
                     <div className="trace-step-marker">
                       {step.sequence_number}
                     </div>

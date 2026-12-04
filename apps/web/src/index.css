@@ -697,3 +697,77 @@ textarea {
     grid-column: auto;
   }
 }
+
+.run-failure {
+  margin: 14px;
+  border: 1px solid #c9978b;
+  border-left: 3px solid #9a5143;
+  border-radius: 4px;
+  background: #f3e4df;
+  padding: 14px;
+}
+
+.run-failure h3 {
+  margin: 0 0 8px;
+  color: #783b31;
+  font-size: 14px;
+}
+
+.run-failure p {
+  margin: 6px 0 0;
+  color: #783b31;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.run-status-failed {
+  color: #8b3d2f;
+}
+
+.run-status-completed {
+  color: #536e50;
+}
+
+.run-status-running {
+  color: #665672;
+}
+
+.run-status-pending {
+  color: #777267;
+}
+
+.trace-step-failed {
+  border-radius: 4px;
+  background: #f3e4df;
+}
+
+.trace-step-failed .trace-step-marker {
+  background: #ead0c8;
+  color: #8b3d2f;
+}
+
+.trace-step-failed .trace-step-status {
+  color: #8b3d2f;
+}
+
+.trace-step-failed .trace-step-content p {
+  color: #783b31;
+  overflow-wrap: anywhere;
+}
+
+.trace-step-pending .trace-step-status {
+  color: #777267;
+}
+
+.trace-step-running .trace-step-status {
+  color: #665672;
+}
+
+.ticket-card:disabled {
+  cursor: wait;
+}
+
+.ticket-card:disabled:not(.ticket-card-selected) {
+  opacity: 0.65;
+}
