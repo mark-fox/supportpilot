@@ -33,6 +33,7 @@ async def create_human_review(
             selectinload(AgentRun.reviews),
         )
         .where(AgentRun.id == agent_run_id)
+        .with_for_update()
     )
 
     result = await session.execute(statement)
@@ -51,15 +52,26 @@ async def create_human_review(
             "This agent run already has a human review.",
         )
 
+    reviewer_note = reviewer_note.strip() or None if reviewer_note is not None else None
+
+    if action == HumanReviewAction.APPROVE:
+        if not agent_run.drafted_response or not agent_run.drafted_response.strip():
+            raise AgentRunNotReviewableError(
+                "There is no drafted response to approve.",
+            )
+
     if action == HumanReviewAction.REQUEST_REVISION and not reviewer_note:
         raise AgentRunNotReviewableError(
             "A reviewer note is required when requesting revision.",
         )
 
-    if revised_response is not None and not revised_response.strip():
-        raise AgentRunNotReviewableError(
-            "The revised response cannot be blank.",
-        )
+    if revised_response is not None:
+        revised_response = revised_response.strip()
+
+        if not revised_response:
+            raise AgentRunNotReviewableError(
+                "The revised response cannot be blank.",
+            )
 
     review = HumanReview(
         agent_run_id=agent_run.id,
