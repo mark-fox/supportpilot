@@ -2,7 +2,16 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Enum,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -449,6 +458,12 @@ class HumanReview(Base):
     """A human decision recorded against a completed agent run."""
 
     __tablename__ = "human_reviews"
+    __table_args__ = (
+        UniqueConstraint(
+            "agent_run_id",
+            name="uq_human_reviews_agent_run_id",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -459,7 +474,6 @@ class HumanReview(Base):
         UUID(as_uuid=True),
         ForeignKey("agent_runs.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     action: Mapped[HumanReviewAction] = mapped_column(
         Enum(
