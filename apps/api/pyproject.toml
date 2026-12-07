@@ -12,6 +12,7 @@ dependencies = [
     "email-validator",
     "fastapi",
     "langgraph",
+    "openai",
     "pydantic-settings",
     "psycopg[binary]",
     "sqlalchemy[asyncio]",

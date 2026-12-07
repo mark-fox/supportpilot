@@ -7,6 +7,7 @@ Requires-Dist: alembic
 Requires-Dist: email-validator
 Requires-Dist: fastapi
 Requires-Dist: langgraph
+Requires-Dist: openai
 Requires-Dist: pydantic-settings
 Requires-Dist: psycopg[binary]
 Requires-Dist: sqlalchemy[asyncio]
