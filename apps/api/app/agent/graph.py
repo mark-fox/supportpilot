@@ -4,10 +4,11 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.classification import ClassificationResult, classify_ticket
+from app.agent.classification import ClassificationResult
 from app.agent.drafting import DraftResponseResult, draft_support_response
 from app.agent.escalation import decide_escalation
 from app.agent.evidence import EvidenceAssessmentResult, assess_evidence
+from app.agent.llm_classification import classify_ticket_with_llm
 from app.agent.severity import SeverityResult, assess_ticket_severity
 from app.agent.timing import NodeTiming, timed_node
 from app.models import KnowledgeArticle, Order, Ticket
@@ -32,12 +33,14 @@ class SupportWorkflowState(TypedDict):
     node_timings: dict[str, NodeTiming]
 
 
-def run_classification(
+async def run_classification(
     state: SupportWorkflowState,
 ) -> dict[str, dict | list[str]]:
-    """Classify the support ticket and update workflow state."""
+    """Classify the support ticket using structured LLM output."""
 
-    classification = classify_ticket(state["ticket"])
+    classification = await classify_ticket_with_llm(
+        state["ticket"],
+    )
 
     return {
         "classification": classification.model_dump(mode="json"),

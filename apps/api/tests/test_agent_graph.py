@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.classification import ClassificationResult, IssueType
 from app.agent.graph import support_workflow
 from app.models import (
     KnowledgeArticle,
@@ -66,8 +67,21 @@ async def test_support_workflow_produces_final_recommendation(
 
     session = AsyncMock(spec=AsyncSession)
 
+    classification_mock = AsyncMock(
+        return_value=ClassificationResult(
+            issue_type=IssueType.BILLING,
+            confidence=0.95,
+            rationale="The customer reports a duplicate payment.",
+        ),
+    )
+
     knowledge_search_mock = AsyncMock(return_value=articles)
     order_lookup_mock = AsyncMock(return_value=orders)
+
+    monkeypatch.setattr(
+        "app.agent.graph.classify_ticket_with_llm",
+        classification_mock,
+    )
 
     monkeypatch.setattr(
         "app.agent.graph.search_knowledge_articles",
@@ -100,8 +114,8 @@ async def test_support_workflow_produces_final_recommendation(
 
     assert result["classification"] == {
         "issue_type": "billing",
-        "confidence": 0.9,
-        "rationale": "Matched support keywords: charge, charged.",
+        "confidence": 0.95,
+        "rationale": "The customer reports a duplicate payment.",
     }
 
     assert result["severity"] == {
@@ -169,6 +183,8 @@ async def test_support_workflow_produces_final_recommendation(
             assert previous_completed_at <= timing["started_at"]
 
         previous_completed_at = timing["completed_at"]
+
+    classification_mock.assert_awaited_once_with(ticket)
 
     knowledge_search_mock.assert_awaited_once_with(
         session=session,
