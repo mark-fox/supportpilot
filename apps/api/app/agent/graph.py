@@ -5,10 +5,11 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult
-from app.agent.drafting import DraftResponseResult, draft_support_response
+from app.agent.drafting import DraftResponseResult
 from app.agent.escalation import decide_escalation
 from app.agent.evidence import EvidenceAssessmentResult, assess_evidence
 from app.agent.llm_classification import classify_ticket_with_llm
+from app.agent.llm_drafting import draft_support_response_with_llm
 from app.agent.severity import SeverityResult, assess_ticket_severity
 from app.agent.timing import NodeTiming, timed_node
 from app.models import KnowledgeArticle, Order, Ticket
@@ -150,10 +151,10 @@ def run_evidence_assessment(
     }
 
 
-def run_response_draft(
+async def run_response_draft(
     state: SupportWorkflowState,
 ) -> dict[str, dict | list[str]]:
-    """Draft a support response grounded in collected evidence."""
+    """Draft a support response using an evidence-grounded LLM."""
 
     classification_data = state["classification"]
     evidence_assessment_data = state["evidence_assessment"]
@@ -171,11 +172,12 @@ def run_response_draft(
     classification = ClassificationResult.model_validate(
         classification_data,
     )
+
     evidence_assessment = EvidenceAssessmentResult.model_validate(
         evidence_assessment_data,
     )
 
-    response_draft = draft_support_response(
+    response_draft = await draft_support_response_with_llm(
         ticket=state["ticket"],
         issue_type=classification.issue_type,
         knowledge_articles=state["knowledge_articles"],

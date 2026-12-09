@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult, IssueType
+from app.agent.drafting import DraftResponseResult
 from app.agent.graph import support_workflow
 from app.models import (
     KnowledgeArticle,
@@ -75,12 +76,35 @@ async def test_support_workflow_produces_final_recommendation(
         ),
     )
 
+    expected_draft = DraftResponseResult(
+        drafted_response=(
+            f"Hello,\n\nRegarding order {order.order_number}, "
+            "pending card authorizations may take several days "
+            "to disappear.\n\nBest,\nSupport Team"
+            if has_evidence
+            else None
+        ),
+        was_drafted=has_evidence,
+        rationale=(
+            "The approved evidence supports a response."
+            if has_evidence
+            else "Insufficient evidence to draft a response."
+        ),
+    )
+
+    drafting_mock = AsyncMock(return_value=expected_draft)
+
     knowledge_search_mock = AsyncMock(return_value=articles)
     order_lookup_mock = AsyncMock(return_value=orders)
 
     monkeypatch.setattr(
         "app.agent.graph.classify_ticket_with_llm",
         classification_mock,
+    )
+
+    monkeypatch.setattr(
+        "app.agent.graph.draft_support_response_with_llm",
+        drafting_mock,
     )
 
     monkeypatch.setattr(
@@ -132,17 +156,13 @@ async def test_support_workflow_produces_final_recommendation(
     escalation_decision = result["escalation_decision"]
 
     assert assessment["is_sufficient"] is has_evidence
-    assert response_draft["was_drafted"] is has_evidence
+
+    assert response_draft == expected_draft.model_dump(mode="json")
     assert escalation_decision["confidence"] == 0.95
 
     if has_evidence:
         assert assessment["confidence"] == 0.95
         assert assessment["missing_evidence"] == []
-
-        assert response_draft["drafted_response"] is not None
-        assert order.order_number in response_draft["drafted_response"]
-        assert article.content in response_draft["drafted_response"]
-
         assert escalation_decision["recommendation"] == "human_review"
     else:
         assert assessment["confidence"] == 0.9
@@ -150,8 +170,6 @@ async def test_support_workflow_produces_final_recommendation(
             "approved knowledge article",
             "customer order context",
         ]
-
-        assert response_draft["drafted_response"] is None
         assert escalation_decision["recommendation"] == "escalate"
 
     expected_nodes = [
@@ -194,4 +212,12 @@ async def test_support_workflow_produces_final_recommendation(
     order_lookup_mock.assert_awaited_once_with(
         session=session,
         customer_id=ticket.customer_id,
+    )
+
+    drafting_mock.assert_awaited_once_with(
+        ticket=ticket,
+        issue_type=IssueType.BILLING,
+        knowledge_articles=articles,
+        customer_orders=orders,
+        evidence_is_sufficient=has_evidence,
     )
