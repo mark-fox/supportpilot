@@ -32,6 +32,9 @@ dev = [
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+markers = [
+    "integration: tests requiring a running PostgreSQL test database",
+]
 
 [tool.ruff]
 line-length = 100
