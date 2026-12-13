@@ -88,7 +88,7 @@ def create_graph_result(
     knowledge_articles: list[KnowledgeArticle],
     customer_orders: list[Order],
     evidence_assessment: dict,
-    response_draft: dict,
+    response_draft: dict | None,
     escalation_decision: dict,
 ) -> dict:
     """Create the LangGraph output used by workflow service tests."""
@@ -99,9 +99,12 @@ def create_graph_result(
         "knowledge_search",
         "order_lookup",
         "evidence_assessment",
-        "response_draft",
-        "escalation_decision",
     ]
+
+    if response_draft is not None:
+        completed_nodes.append("response_draft")
+
+    completed_nodes.append("escalation_decision")
 
     base_time = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -318,14 +321,6 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
         ),
     }
 
-    response_draft = {
-        "drafted_response": None,
-        "was_drafted": False,
-        "rationale": (
-            "A response was not drafted because the workflow lacks sufficient grounded evidence."
-        ),
-    }
-
     escalation_decision = {
         "recommendation": "escalate",
         "confidence": 0.95,
@@ -338,7 +333,7 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             [],
             [],
             evidence_assessment,
-            response_draft,
+            None,
             escalation_decision,
         ),
     )
@@ -354,21 +349,46 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
     )
 
     assert result is agent_run
-    assert len(result.steps) == 7
+    assert len(result.steps) == 6
+
+    assert [step.step_type for step in result.steps] == [
+        AgentStepType.CLASSIFICATION,
+        AgentStepType.SEVERITY_ASSESSMENT,
+        AgentStepType.KNOWLEDGE_SEARCH,
+        AgentStepType.ORDER_LOOKUP,
+        AgentStepType.EVIDENCE_ASSESSMENT,
+        AgentStepType.ESCALATION_DECISION,
+    ]
+
+    assert [step.sequence_number for step in result.steps] == [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    ]
+
+    expected_timings = graph_mock.return_value["node_timings"]
+
+    for step in result.steps:
+        timing = expected_timings[step.step_type.value]
+
+        assert step.status == AgentStepStatus.COMPLETED
+        assert step.started_at == timing["started_at"]
+        assert step.completed_at == timing["completed_at"]
 
     order_lookup_step = result.steps[3]
     evidence_assessment_step = result.steps[4]
-    response_draft_step = result.steps[5]
-    escalation_step = result.steps[6]
+    escalation_step = result.steps[5]
 
     assert order_lookup_step.output_data["result_count"] == 0
 
     assert evidence_assessment_step.output_data == evidence_assessment
     assert evidence_assessment_step.confidence == 0.9
 
-    assert response_draft_step.output_data == response_draft
-    assert response_draft_step.confidence == 0.0
-
+    assert escalation_step.sequence_number == 6
+    assert escalation_step.input_data["response_was_drafted"] is False
     assert escalation_step.output_data == escalation_decision
     assert escalation_step.confidence == 0.95
 
@@ -394,6 +414,9 @@ async def test_execute_agent_run_escalates_when_context_is_missing(
             "node_timings": {},
         },
     )
+
+    session.add_all.assert_called_once()
+    session.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio

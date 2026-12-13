@@ -96,7 +96,7 @@ async def execute_agent_run(
     session: AsyncSession,
     agent_run_id: uuid.UUID,
 ) -> AgentRun | None:
-    """Execute the deterministic support-agent workflow."""
+    """Execute and persist the conditional support-agent workflow."""
 
     statement = (
         select(AgentRun)
@@ -308,47 +308,62 @@ async def execute_agent_run(
 
     response_draft_data = graph_result["response_draft"]
 
-    if response_draft_data is None:
-        raise RuntimeError(
-            "LangGraph did not produce a response drafting result.",
+    response_draft: DraftResponseResult | None = None
+
+    steps = [
+        classification_step,
+        severity_step,
+        knowledge_step,
+        order_lookup_step,
+        evidence_assessment_step,
+    ]
+
+    if response_draft_data is not None:
+        response_draft = DraftResponseResult.model_validate(
+            response_draft_data,
         )
 
-    response_draft = DraftResponseResult.model_validate(
-        response_draft_data,
-    )
+        response_draft_step = AgentStep(
+            agent_run=agent_run,
+            sequence_number=len(steps) + 1,
+            step_type=AgentStepType.RESPONSE_DRAFT,
+            status=AgentStepStatus.COMPLETED,
+            input_data={
+                "issue_type": classification.issue_type.value,
+                "evidence_is_sufficient": evidence_assessment.is_sufficient,
+                "knowledge_article_ids": [str(article.id) for article in knowledge_articles],
+                "order_ids": [str(order.id) for order in customer_orders],
+            },
+            output_data=response_draft.model_dump(mode="json"),
+            evidence=[
+                {
+                    "source": "knowledge_article",
+                    "id": str(article.id),
+                    "title": article.title,
+                }
+                for article in knowledge_articles
+            ]
+            + [
+                {
+                    "source": "customer_order",
+                    "id": str(order.id),
+                    "order_number": order.order_number,
+                }
+                for order in customer_orders
+            ],
+            confidence=0.9 if response_draft.was_drafted else 0.0,
+            started_at=node_timings["response_draft"]["started_at"],
+            completed_at=node_timings["response_draft"]["completed_at"],
+        )
 
-    response_draft_step = AgentStep(
-        agent_run=agent_run,
-        sequence_number=6,
-        step_type=AgentStepType.RESPONSE_DRAFT,
-        status=AgentStepStatus.COMPLETED,
-        input_data={
-            "issue_type": classification.issue_type.value,
-            "evidence_is_sufficient": evidence_assessment.is_sufficient,
-            "knowledge_article_ids": [str(article.id) for article in knowledge_articles],
-            "order_ids": [str(order.id) for order in customer_orders],
-        },
-        output_data=response_draft.model_dump(mode="json"),
-        evidence=[
-            {
-                "source": "knowledge_article",
-                "id": str(article.id),
-                "title": article.title,
-            }
-            for article in knowledge_articles
-        ]
-        + [
-            {
-                "source": "customer_order",
-                "id": str(order.id),
-                "order_number": order.order_number,
-            }
-            for order in customer_orders
-        ],
-        confidence=0.9 if response_draft.was_drafted else 0.0,
-        started_at=node_timings["response_draft"]["started_at"],
-        completed_at=node_timings["response_draft"]["completed_at"],
-    )
+        steps.append(response_draft_step)
+
+    elif evidence_assessment.is_sufficient:
+        raise RuntimeError(
+            "LangGraph did not produce a required response drafting result.",
+        )
+
+    response_was_drafted = response_draft.was_drafted if response_draft is not None else False
 
     escalation_decision_data = graph_result["escalation_decision"]
 
@@ -363,13 +378,13 @@ async def execute_agent_run(
 
     escalation_step = AgentStep(
         agent_run=agent_run,
-        sequence_number=7,
+        sequence_number=len(steps) + 1,
         step_type=AgentStepType.ESCALATION_DECISION,
         status=AgentStepStatus.COMPLETED,
         input_data={
             "severity": severity.severity.value,
             "evidence_is_sufficient": evidence_assessment.is_sufficient,
-            "response_was_drafted": response_draft.was_drafted,
+            "response_was_drafted": response_was_drafted,
         },
         output_data=escalation_decision.model_dump(mode="json"),
         evidence=[],
@@ -378,23 +393,17 @@ async def execute_agent_run(
         completed_at=node_timings["escalation_decision"]["completed_at"],
     )
 
-    agent_run.drafted_response = response_draft.drafted_response
+    agent_run.drafted_response = (
+        response_draft.drafted_response if response_draft is not None else None
+    )
     agent_run.recommendation = escalation_decision.recommendation
     agent_run.confidence = escalation_decision.confidence
     agent_run.status = AgentRunStatus.COMPLETED
     agent_run.completed_at = datetime.now(UTC)
 
-    session.add_all(
-        [
-            classification_step,
-            severity_step,
-            knowledge_step,
-            order_lookup_step,
-            evidence_assessment_step,
-            response_draft_step,
-            escalation_step,
-        ],
-    )
+    steps.append(escalation_step)
+
+    session.add_all(steps)
     await session.commit()
 
     refreshed_statement = (

@@ -1,5 +1,5 @@
 import uuid
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -151,6 +151,21 @@ def run_evidence_assessment(
     }
 
 
+def route_after_evidence_assessment(
+    state: SupportWorkflowState,
+) -> Literal["response_draft", "escalation_decision"]:
+    """Determine whether the workflow should draft or escalate."""
+
+    evidence_assessment = EvidenceAssessmentResult.model_validate(
+        state["evidence_assessment"],
+    )
+
+    if evidence_assessment.is_sufficient:
+        return "response_draft"
+
+    return "escalation_decision"
+
+
 async def run_response_draft(
     state: SupportWorkflowState,
 ) -> dict[str, dict | list[str]]:
@@ -203,10 +218,9 @@ def run_escalation_decision(
     evidence_assessment_data = state["evidence_assessment"]
     response_draft_data = state["response_draft"]
 
-    if severity_data is None or evidence_assessment_data is None or response_draft_data is None:
+    if severity_data is None or evidence_assessment_data is None:
         raise ValueError(
-            "Severity, evidence assessment, and response drafting "
-            "must complete before escalation decisions.",
+            "Severity and evidence assessment must complete before escalation decisions.",
         )
 
     severity = SeverityResult.model_validate(severity_data)
@@ -215,14 +229,23 @@ def run_escalation_decision(
         evidence_assessment_data,
     )
 
-    response_draft = DraftResponseResult.model_validate(
-        response_draft_data,
-    )
+    if response_draft_data is None:
+        if evidence_assessment.is_sufficient:
+            raise ValueError(
+                "Response drafting must complete when evidence is sufficient.",
+            )
+
+        response_was_drafted = False
+    else:
+        response_draft = DraftResponseResult.model_validate(
+            response_draft_data,
+        )
+        response_was_drafted = response_draft.was_drafted
 
     escalation_decision = decide_escalation(
         severity=severity.severity,
         evidence_is_sufficient=evidence_assessment.is_sufficient,
-        response_was_drafted=response_draft.was_drafted,
+        response_was_drafted=response_was_drafted,
     )
 
     return {
@@ -273,7 +296,14 @@ def build_support_workflow():
     builder.add_edge("severity_assessment", "knowledge_search")
     builder.add_edge("knowledge_search", "order_lookup")
     builder.add_edge("order_lookup", "evidence_assessment")
-    builder.add_edge("evidence_assessment", "response_draft")
+    builder.add_conditional_edges(
+        "evidence_assessment",
+        route_after_evidence_assessment,
+        {
+            "response_draft": "response_draft",
+            "escalation_decision": "escalation_decision",
+        },
+    )
     builder.add_edge("response_draft", "escalation_decision")
     builder.add_edge("escalation_decision", END)
 

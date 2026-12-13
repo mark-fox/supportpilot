@@ -81,15 +81,9 @@ async def test_support_workflow_produces_final_recommendation(
             f"Hello,\n\nRegarding order {order.order_number}, "
             "pending card authorizations may take several days "
             "to disappear.\n\nBest,\nSupport Team"
-            if has_evidence
-            else None
         ),
-        was_drafted=has_evidence,
-        rationale=(
-            "The approved evidence supports a response."
-            if has_evidence
-            else "Insufficient evidence to draft a response."
-        ),
+        was_drafted=True,
+        rationale="The approved evidence supports a response.",
     )
 
     drafting_mock = AsyncMock(return_value=expected_draft)
@@ -156,21 +150,7 @@ async def test_support_workflow_produces_final_recommendation(
     escalation_decision = result["escalation_decision"]
 
     assert assessment["is_sufficient"] is has_evidence
-
-    assert response_draft == expected_draft.model_dump(mode="json")
     assert escalation_decision["confidence"] == 0.95
-
-    if has_evidence:
-        assert assessment["confidence"] == 0.95
-        assert assessment["missing_evidence"] == []
-        assert escalation_decision["recommendation"] == "human_review"
-    else:
-        assert assessment["confidence"] == 0.9
-        assert assessment["missing_evidence"] == [
-            "approved knowledge article",
-            "customer order context",
-        ]
-        assert escalation_decision["recommendation"] == "escalate"
 
     expected_nodes = [
         "classification",
@@ -178,9 +158,40 @@ async def test_support_workflow_produces_final_recommendation(
         "knowledge_search",
         "order_lookup",
         "evidence_assessment",
-        "response_draft",
-        "escalation_decision",
     ]
+
+    if has_evidence:
+        assert assessment["confidence"] == 0.95
+        assert assessment["missing_evidence"] == []
+
+        assert response_draft == expected_draft.model_dump(
+            mode="json",
+        )
+
+        assert escalation_decision["recommendation"] == "human_review"
+
+        expected_nodes.append("response_draft")
+
+        drafting_mock.assert_awaited_once_with(
+            ticket=ticket,
+            issue_type=IssueType.BILLING,
+            knowledge_articles=articles,
+            customer_orders=orders,
+            evidence_is_sufficient=True,
+        )
+    else:
+        assert assessment["confidence"] == 0.9
+        assert assessment["missing_evidence"] == [
+            "approved knowledge article",
+            "customer order context",
+        ]
+
+        assert response_draft is None
+        assert escalation_decision["recommendation"] == "escalate"
+
+        drafting_mock.assert_not_called()
+
+    expected_nodes.append("escalation_decision")
 
     assert result["completed_nodes"] == expected_nodes
 
@@ -212,12 +223,4 @@ async def test_support_workflow_produces_final_recommendation(
     order_lookup_mock.assert_awaited_once_with(
         session=session,
         customer_id=ticket.customer_id,
-    )
-
-    drafting_mock.assert_awaited_once_with(
-        ticket=ticket,
-        issue_type=IssueType.BILLING,
-        knowledge_articles=articles,
-        customer_orders=orders,
-        evidence_is_sufficient=has_evidence,
     )
