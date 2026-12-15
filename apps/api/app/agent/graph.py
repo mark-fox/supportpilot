@@ -7,9 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.classification import ClassificationResult
 from app.agent.drafting import DraftResponseResult
 from app.agent.escalation import decide_escalation
-from app.agent.evidence import EvidenceAssessmentResult, assess_evidence
+from app.agent.evidence import EvidenceAssessmentResult
 from app.agent.llm_classification import classify_ticket_with_llm
 from app.agent.llm_drafting import draft_support_response_with_llm
+from app.agent.llm_evidence import assess_evidence_with_llm
 from app.agent.severity import SeverityResult, assess_ticket_severity
 from app.agent.timing import NodeTiming, timed_node
 from app.models import KnowledgeArticle, Order, Ticket
@@ -120,10 +121,10 @@ async def run_order_lookup(
     }
 
 
-def run_evidence_assessment(
+async def run_evidence_assessment(
     state: SupportWorkflowState,
 ) -> dict[str, dict | list[str]]:
-    """Determine whether collected evidence supports a grounded response."""
+    """Evaluate whether collected evidence supports a grounded response."""
 
     classification_data = state["classification"]
 
@@ -136,10 +137,11 @@ def run_evidence_assessment(
         classification_data,
     )
 
-    evidence_assessment = assess_evidence(
+    evidence_assessment = await assess_evidence_with_llm(
+        ticket=state["ticket"],
         issue_type=classification.issue_type,
-        knowledge_result_count=len(state["knowledge_articles"]),
-        order_result_count=len(state["customer_orders"]),
+        knowledge_articles=state["knowledge_articles"],
+        customer_orders=state["customer_orders"],
     )
 
     return {

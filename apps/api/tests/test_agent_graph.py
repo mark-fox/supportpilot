@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.classification import ClassificationResult, IssueType
 from app.agent.drafting import DraftResponseResult
+from app.agent.evidence import EvidenceAssessmentResult
 from app.agent.graph import support_workflow
 from app.models import (
     KnowledgeArticle,
@@ -35,10 +36,18 @@ def create_ticket() -> Ticket:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("has_evidence", [True, False])
+@pytest.mark.parametrize(
+    ("has_context", "is_sufficient"),
+    [
+        (True, True),
+        (False, False),
+        (True, False),
+    ],
+)
 async def test_support_workflow_produces_final_recommendation(
     monkeypatch: pytest.MonkeyPatch,
-    has_evidence: bool,
+    has_context: bool,
+    is_sufficient: bool,
 ) -> None:
     agent_run_id = uuid.uuid4()
     ticket = create_ticket()
@@ -63,8 +72,13 @@ async def test_support_workflow_produces_final_recommendation(
         created_at=datetime.now(UTC),
     )
 
-    articles = [article] if has_evidence else []
-    orders = [order] if has_evidence else []
+    articles = [article] if has_context else []
+    orders = [order] if has_context else []
+
+    if has_context and not is_sufficient:
+        article.title = "Updating an account billing address"
+        article.category = KnowledgeCategory.ACCOUNT
+        article.content = "Customers can update their billing address online."
 
     session = AsyncMock(spec=AsyncSession)
 
@@ -74,6 +88,34 @@ async def test_support_workflow_produces_final_recommendation(
             confidence=0.95,
             rationale="The customer reports a duplicate payment.",
         ),
+    )
+
+    if is_sufficient:
+        missing_evidence = []
+        assessment_rationale = "The approved policy supports a grounded response."
+    elif not has_context:
+        missing_evidence = [
+            "approved knowledge article",
+            "customer order context",
+        ]
+        assessment_rationale = "The required evidence was not retrieved."
+    else:
+        missing_evidence = [
+            "Relevant policy for duplicate card charges",
+        ]
+        assessment_rationale = (
+            "The retrieved article concerns account changes, not duplicate payments."
+        )
+
+    expected_assessment = EvidenceAssessmentResult(
+        is_sufficient=is_sufficient,
+        confidence=0.95 if is_sufficient else 0.9,
+        missing_evidence=missing_evidence,
+        rationale=assessment_rationale,
+    )
+
+    assessment_mock = AsyncMock(
+        return_value=expected_assessment,
     )
 
     expected_draft = DraftResponseResult(
@@ -94,6 +136,11 @@ async def test_support_workflow_produces_final_recommendation(
     monkeypatch.setattr(
         "app.agent.graph.classify_ticket_with_llm",
         classification_mock,
+    )
+
+    monkeypatch.setattr(
+        "app.agent.graph.assess_evidence_with_llm",
+        assessment_mock,
     )
 
     monkeypatch.setattr(
@@ -145,11 +192,10 @@ async def test_support_workflow_produces_final_recommendation(
     assert result["knowledge_articles"] == articles
     assert result["customer_orders"] == orders
 
-    assessment = result["evidence_assessment"]
-    response_draft = result["response_draft"]
+    assert result["evidence_assessment"] == (expected_assessment.model_dump(mode="json"))
+
     escalation_decision = result["escalation_decision"]
 
-    assert assessment["is_sufficient"] is has_evidence
     assert escalation_decision["confidence"] == 0.95
 
     expected_nodes = [
@@ -160,13 +206,8 @@ async def test_support_workflow_produces_final_recommendation(
         "evidence_assessment",
     ]
 
-    if has_evidence:
-        assert assessment["confidence"] == 0.95
-        assert assessment["missing_evidence"] == []
-
-        assert response_draft == expected_draft.model_dump(
-            mode="json",
-        )
+    if is_sufficient:
+        assert result["response_draft"] == (expected_draft.model_dump(mode="json"))
 
         assert escalation_decision["recommendation"] == "human_review"
 
@@ -180,13 +221,7 @@ async def test_support_workflow_produces_final_recommendation(
             evidence_is_sufficient=True,
         )
     else:
-        assert assessment["confidence"] == 0.9
-        assert assessment["missing_evidence"] == [
-            "approved knowledge article",
-            "customer order context",
-        ]
-
-        assert response_draft is None
+        assert result["response_draft"] is None
         assert escalation_decision["recommendation"] == "escalate"
 
         drafting_mock.assert_not_called()
@@ -223,4 +258,11 @@ async def test_support_workflow_produces_final_recommendation(
     order_lookup_mock.assert_awaited_once_with(
         session=session,
         customer_id=ticket.customer_id,
+    )
+
+    assessment_mock.assert_awaited_once_with(
+        ticket=ticket,
+        issue_type=IssueType.BILLING,
+        knowledge_articles=articles,
+        customer_orders=orders,
     )
